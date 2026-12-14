@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from typing import Final, TypeAlias
 
 from ..core import ErrorMapper, RawError, decode_json
-from ..models.not_found1 import NotFound1
-from ..models.service_unavailable1 import ServiceUnavailable1
-from ..models.unprocessable_entity1 import UnprocessableEntity1
+from ..models.not_found_model import NotFoundModel
+from ..models.service_unavailable_model import ServiceUnavailableModel
+from ..models.unprocessable_entity_model import UnprocessableEntityModel
 
-GetRateErrorBody: TypeAlias = NotFound1 | UnprocessableEntity1 | ServiceUnavailable1 | RawError
+GetRateErrorBody: TypeAlias = NotFoundModel | UnprocessableEntityModel | ServiceUnavailableModel | RawError
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,11 +16,11 @@ class _GetRateError:
     def map(self, status_code: int, content: bytes) -> GetRateErrorBody:
         match status_code:
             case 404:
-                return decode_json[NotFound1](content)
+                return decode_json[NotFoundModel](content)
             case 422:
-                return decode_json[UnprocessableEntity1](content)
+                return decode_json[UnprocessableEntityModel](content)
             case 503:
-                return decode_json[ServiceUnavailable1](content)
+                return decode_json[ServiceUnavailableModel](content)
             case _:
                 return RawError(status_code, content)
 

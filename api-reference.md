@@ -149,7 +149,7 @@ Mapped in first-match order -- an earlier row wins over a later range that also 
 
 | Status | `error` is |
 | --- | --- |
-| 404 | <code>[NotFound1](frankfurter_api/models/not_found1.py)</code> |
+| 404 | <code>[NotFoundModel](frankfurter_api/models/not_found_model.py)</code> |
 | anything unmapped | <code>[RawError](frankfurter_api/core/results.py)</code> |
 
 </dd>
@@ -306,9 +306,9 @@ Mapped in first-match order -- an earlier row wins over a later range that also 
 
 | Status | `error` is |
 | --- | --- |
-| 404 | <code>[NotFound1](frankfurter_api/models/not_found1.py)</code> |
-| 422 | <code>[UnprocessableEntity1](frankfurter_api/models/unprocessable_entity1.py)</code> |
-| 503 | <code>[ServiceUnavailable1](frankfurter_api/models/service_unavailable1.py)</code> |
+| 404 | <code>[NotFoundModel](frankfurter_api/models/not_found_model.py)</code> |
+| 422 | <code>[UnprocessableEntityModel](frankfurter_api/models/unprocessable_entity_model.py)</code> |
+| 503 | <code>[ServiceUnavailableModel](frankfurter_api/models/service_unavailable_model.py)</code> |
 | anything unmapped | <code>[RawError](frankfurter_api/core/results.py)</code> |
 
 </dd>
@@ -414,9 +414,9 @@ Mapped in first-match order -- an earlier row wins over a later range that also 
 
 | Status | `error` is |
 | --- | --- |
-| 404 | <code>[NotFound1](frankfurter_api/models/not_found1.py)</code> |
-| 422 | <code>[UnprocessableEntity1](frankfurter_api/models/unprocessable_entity1.py)</code> |
-| 503 | <code>[ServiceUnavailable1](frankfurter_api/models/service_unavailable1.py)</code> |
+| 404 | <code>[NotFoundModel](frankfurter_api/models/not_found_model.py)</code> |
+| 422 | <code>[UnprocessableEntityModel](frankfurter_api/models/unprocessable_entity_model.py)</code> |
+| 503 | <code>[ServiceUnavailableModel](frankfurter_api/models/service_unavailable_model.py)</code> |
 | anything unmapped | <code>[RawError](frankfurter_api/core/results.py)</code> |
 
 </dd>

@@ -14,40 +14,49 @@ path for the unit tests that target it.
 Everything remains importable from its fully-qualified module path as well."""
 
 from ._internal.headers import find_link_target, read_header
+from ._internal.urls import safe_url
 from .auth import (
     AllSchemes,
     AnySchemes,
     AsyncAllSchemes,
     AsyncAnySchemes,
     AsyncAuthScheme,
+    AsyncOptionalScheme,
     AsyncRefreshableTokenSource,
+    AsyncScopedAuthScheme,
     AsyncTokenSource,
     AuthParams,
     AuthScheme,
-    OAuthError,
-    OAuthProviderError,
     OAuthToken,
     OAuthTokenRefreshable,
+    OptionalScheme,
     RefreshableTokenSource,
     RevocableAuthScheme,
+    ScopedAuthScheme,
     TokenSource,
+    UnconfiguredAuthScheme,
     client_secret_basic,
     client_secret_post,
+    for_scopes,
     invalidate,
     is_configured,
     no_auth,
-    oauth_error_response,
     resolve_auth,
 )
 from .auth.schemes import (
     ApiKeyCookieScheme,
     ApiKeyHeaderScheme,
     ApiKeyQueryScheme,
+    AsyncApiKeyCookieScheme,
+    AsyncApiKeyHeaderScheme,
+    AsyncApiKeyQueryScheme,
     AsyncAuthorizationCodeCredentials,
     AsyncAuthorizationCodeCredentialsDict,
     AsyncAuthorizationCodeCredentialsOrDict,
     AsyncAuthorizationCodePrompt,
     AsyncAuthorizationCodeTokenSource,
+    AsyncBasicAuthScheme,
+    AsyncBearerAuthScheme,
     AsyncClientCredentialsTokenSource,
     AsyncOAuth2RefreshableScheme,
     AsyncOAuth2Scheme,
@@ -127,6 +136,7 @@ from .decoding import (
     ResponseDecoder,
     async_empty_response,
     async_file_decoder,
+    async_item_event_decoder,
     async_json_decoder,
     async_json_event_decoder,
     async_text_decoder,
@@ -135,6 +145,7 @@ from .decoding import (
     decode_text,
     empty_response,
     file_decoder,
+    item_event_decoder,
     json_decoder,
     json_event_decoder,
     raw_error_response,
@@ -143,7 +154,14 @@ from .decoding import (
 )
 from .discriminators import WireDiscriminator
 from .event_streams import AsyncEventStream, EventStream
-from .exceptions import ApiError, TransportError
+from .exceptions import (
+    ApiError,
+    AuthSchemeError,
+    ResponseDecodeError,
+    SdkConnectionError,
+    SdkError,
+    SdkTimeoutError,
+)
 from .file_responses import AsyncFileResponse, FileResponse
 from .files import (
     AsyncBinaryContent,
@@ -154,8 +172,17 @@ from .files import (
     FileInput,
     NamedFile,
 )
+from .hooks import (
+    AsyncHookContext,
+    AsyncSdkHook,
+    AsyncSdkHooksDict,
+    HookContext,
+    SdkHook,
+    SdkHooksDict,
+)
 from .httpx2_transport import AsyncHttpx2Client, Httpx2Client
-from .models import SdkBaseModel
+from .logging import LoggingOptions, LoggingOptionsDict, LoggingOptionsOrDict
+from .models import SdkBaseModel, SdkTypedExtrasModel, Unknown
 from .optionality import UNSET, Optional, OptionalNullable, UnsetType
 from .pagination import (
     async_paginate,
@@ -167,13 +194,20 @@ from .pagination import (
     paginate,
 )
 from .paginator import AsyncPaginator, Paginator
-from .params import SerializationFormat, UrlTemplate, param
+from .params import UrlTemplate, param
 from .raw_client import (
     AsyncRawClient,
     RawClient,
     RawClientT,
 )
-from .request_options import RequestOptions, RequestOptionsDict, RequestOptionsOrDict
+from .request_options import (
+    AsyncRequestOptions,
+    AsyncRequestOptionsDict,
+    AsyncRequestOptionsOrDict,
+    RequestOptions,
+    RequestOptionsDict,
+    RequestOptionsOrDict,
+)
 from .results import ApiResult, Failure, RawError, Success, unwrap
 from .retries import RetryOptions, RetryOptionsDict, RetryOptionsOrDict
 from .runtime_env import OPERATING_SYSTEM, PYTHON_RUNTIME
@@ -186,6 +220,20 @@ from .transport import (
     HttpRequest,
     HttpResponse,
 )
+from .webhooks import (
+    HeaderSegment,
+    KeyValueSignatureHeader,
+    LiteralSegment,
+    RawBodySegment,
+    RawSignatureHeader,
+    SignatureVerifier,
+    WebhookOptions,
+    WebhookOptionsDict,
+    WebhookOptionsOrDict,
+    WebhookRequest,
+    event_type_from_body,
+    event_type_from_header,
+)
 
 __all__ = [
     # Result and error types
@@ -194,8 +242,12 @@ __all__ = [
     "Failure",
     "unwrap",
     "RawError",
+    "SdkError",
     "ApiError",
-    "TransportError",
+    "ResponseDecodeError",
+    "SdkConnectionError",
+    "SdkTimeoutError",
+    "AuthSchemeError",
     # HTTP transport
     "HttpClient",
     "AsyncHttpClient",
@@ -203,11 +255,11 @@ __all__ = [
     "HttpRequest",
     "HttpResponse",
     "AsyncHttpResponse",
+    "safe_url",
     "Httpx2Client",
     "AsyncHttpx2Client",
     # Request parameters and bodies
     "param",
-    "SerializationFormat",
     "UrlTemplate",
     "RequestBody",
     "JsonBody",
@@ -242,31 +294,56 @@ __all__ = [
     "RequestOptions",
     "RequestOptionsDict",
     "RequestOptionsOrDict",
+    "AsyncRequestOptions",
+    "AsyncRequestOptionsDict",
+    "AsyncRequestOptionsOrDict",
+    # Hooks
+    "SdkHook",
+    "AsyncSdkHook",
+    "HookContext",
+    "AsyncHookContext",
+    "SdkHooksDict",
+    "AsyncSdkHooksDict",
     # Retries
     "RetryOptions",
     "RetryOptionsDict",
     "RetryOptionsOrDict",
+    # Logging
+    "LoggingOptions",
+    "LoggingOptionsDict",
+    "LoggingOptionsOrDict",
     # Authentication
     "AuthParams",
     "AuthScheme",
     "AsyncAuthScheme",
     "no_auth",
+    "UnconfiguredAuthScheme",
     "is_configured",
     "resolve_auth",
     "BasicAuthCredentials",
     "BasicAuthCredentialsDict",
     "BasicAuthCredentialsOrDict",
     "BasicAuthScheme",
+    "AsyncBasicAuthScheme",
     "BearerAuthScheme",
+    "AsyncBearerAuthScheme",
     "ApiKeyHeaderScheme",
     "ApiKeyQueryScheme",
     "ApiKeyCookieScheme",
+    "AsyncApiKeyHeaderScheme",
+    "AsyncApiKeyQueryScheme",
+    "AsyncApiKeyCookieScheme",
     "AnySchemes",
     "AsyncAnySchemes",
     "AllSchemes",
     "AsyncAllSchemes",
+    "OptionalScheme",
+    "AsyncOptionalScheme",
     "RevocableAuthScheme",
+    "ScopedAuthScheme",
+    "AsyncScopedAuthScheme",
     "invalidate",
+    "for_scopes",
     # Managed OAuth 2.0
     "OAuth2Scheme",
     "AsyncOAuth2Scheme",
@@ -280,9 +357,6 @@ __all__ = [
     "client_secret_post",
     "OAuthToken",
     "OAuthTokenRefreshable",
-    "OAuthProviderError",
-    "OAuthError",
-    "oauth_error_response",
     # oauth2 / clientCredentials
     "ClientCredentials",
     "ClientCredentialsDict",
@@ -326,8 +400,11 @@ __all__ = [
     "text_event_decoder",
     "async_json_event_decoder",
     "async_text_event_decoder",
+    "item_event_decoder",
+    "async_item_event_decoder",
     # Model base and optionality
     "SdkBaseModel",
+    "SdkTypedExtrasModel",
     "UNSET",
     "UnsetType",
     "Optional",
@@ -387,4 +464,18 @@ __all__ = [
     "link_state",
     "read_header",
     "find_link_target",
+    # Webhooks
+    "WebhookRequest",
+    "event_type_from_body",
+    "event_type_from_header",
+    "WebhookOptions",
+    "WebhookOptionsDict",
+    "WebhookOptionsOrDict",
+    "SignatureVerifier",
+    "RawSignatureHeader",
+    "KeyValueSignatureHeader",
+    "LiteralSegment",
+    "RawBodySegment",
+    "HeaderSegment",
+    "Unknown",
 ]

@@ -95,6 +95,126 @@ This SDK ships a generated **SDK map** -- [`sdk-map.md`](sdk-map.md) -- a determ
 
 Consult the map before scanning or grepping the source: it answers call-level contract questions by lookup, and for anything it does not carry -- model shapes, enum values, an endpoint's route or behavioural prose -- it names the one source file to read. How to read the map itself, including the SDK-wide defaults its rows rely on, is stated at the top of [`sdk-map.md`](sdk-map.md).
 
+## Error handling
+
+Everything the SDK raises for a call derives from `SdkError`, which names the call as `method` and `url` (the path, never the query); the underlying exception is `__cause__`. No message carries a response body. The raw variant (`.with_raw_response`) returns an error status as a `Failure` instead of raising `ApiError`; the rest of the family raises in both modes.
+
+```python
+from frankfurter_api.core import ApiError, SdkConnectionError, SdkError
+
+try:
+    response = client.get_currencies(providers="ECB,TCMB")
+except ApiError as e:
+    # An error status: the decoded body is e.error.
+    print(e.status_code, e.error)
+except SdkConnectionError as e:
+    # No response, or the body could not be read.
+    print(e, repr(e.__cause__))
+except SdkError as e:
+    # Anything else the SDK raises for a call.
+    print(e)
+except Exception as e:
+    # Not a call failure: input refused before sending (ValueError), a handler you wrote raising, or a bug here.
+    print(f"not a call failure: {e!r}")
+    raise e
+```
+
+| Exception | When | Extra attributes |
+| --- | --- | --- |
+| `ApiError[E]` | an error status | `error`, `status_code`, `headers` |
+| `ResponseDecodeError` | a body that does not match its declared type | `status_code`, `headers` |
+| `SdkConnectionError` | the request could not be sent, or the body could not be read |  |
+| `SdkTimeoutError` | a `SdkConnectionError` that timed out | `timeout` |
+| `AuthSchemeError` | a credential could not be applied | `scheme_failures` |
+
+Your own cancellation is never wrapped, and a value the SDK refuses before sending stays a `ValueError`. Each operation's typed error arms are on its [SDK map](sdk-map.md) page.
+
+## Logging
+
+The SDK logs every HTTP exchange through Python's standard `logging` module, under the `frankfurter_api` logger, and configures nothing itself: with no logging set up, nothing is printed unless `FRANKFURTER_API_LOG` is set. Turn it on as for any library:
+
+```python
+import logging
+
+logging.basicConfig()  # your application's handler; the root stays at WARNING
+logging.getLogger("frankfurter_api").setLevel(logging.INFO)  # the SDK's lines; DEBUG adds the dumps that logging_options turns on
+```
+
+Or set one environment variable before the process starts, for a run you cannot edit: `FRANKFURTER_API_LOG=info` writes the request and response lines, `FRANKFURTER_API_LOG=debug` adds the request headers, the request body and the response headers. If your application has configured logging, its handlers and format are used; otherwise the SDK writes to stderr.
+
+Choose the detail with `logging_options`, a `LoggingOptions` from `frankfurter_api.core`:
+
+```python
+from frankfurter_api import FrankfurterApiClient
+from frankfurter_api.core import LoggingOptions
+
+client = FrankfurterApiClient(
+    logging_options=LoggingOptions(log_request_headers=True, log_response_headers=True, log_request_body=True)
+)
+```
+
+A plain dict with the same keys is accepted too, as for every model-typed argument (see [Quick Start](#quick-start)): `logging_options={"log_request_headers": True}`.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `log_request_headers` | `False` | Log the sent headers at DEBUG, masked. |
+| `log_response_headers` | `False` | Log the received headers at DEBUG, masked. |
+| `log_request_body` | `False` | Log the request body at DEBUG: its text when in memory, a description when streamed. |
+| `body_size_limit` | `32768` | Bytes of a logged body kept before it is cut. |
+| `redaction_placeholder` | `"REDACTED"` | What a hidden value prints as. |
+| `unmask_headers` | none | Header names to show although they are not on the safe list. |
+| `mask_headers` | none | Header names to hide although they are on the safe list. |
+| `mask_keys` | 11 credential names | Query and form keys whose values are always hidden; naming a set replaces the default. |
+
+A single call can be quietened with `request_options={"log_level": logging.WARNING}`: records below that level are not written for that call. It never turns on a record the client's options leave off. Header, query and form values print `REDACTED` unless known safe; a JSON body is printed as sent, so enable `log_request_body` only where its content may be logged; a response body is never logged. The levels and every field are under **Logging** in the SDK map.
+
+## Hooks
+
+A hook is your code run on every attempt of every request. `before_request` gets the request after it is built and authenticated, and returns the request to send. `after_response` gets the response and returns the one the call acts on: the same one, or your own object implementing `HttpResponse`. Subclass `SdkHook` and override either one, or pass plain functions keyed by the event they run on:
+
+```python
+from dataclasses import replace
+
+from frankfurter_api import FrankfurterApiClient
+from frankfurter_api.core import HookContext, HttpRequest, HttpResponse, SdkHook
+
+
+# new_traceparent() and record() stand for your own tracer and metrics sink.
+class Tracing(SdkHook):
+    def before_request(self, request: HttpRequest, context: HookContext) -> HttpRequest:
+        return replace(request, headers={**request.headers, "traceparent": new_traceparent()})
+
+    def after_response(self, response: HttpResponse, context: HookContext) -> HttpResponse:
+        record(context.method, context.url, response.status_code)
+        return response
+
+
+client = FrankfurterApiClient(hooks=[Tracing()])
+
+
+# Or plain functions, with nothing to subclass:
+def add_tenant(request: HttpRequest, context: HookContext) -> HttpRequest:
+    return replace(request, headers={**request.headers, "x-tenant": "acme"})
+
+
+def print_status(response: HttpResponse, context: HookContext) -> HttpResponse:
+    print(context.method, response.status_code)
+    return response
+
+
+client = FrankfurterApiClient(hooks={"on_request": [add_tenant], "on_response": [print_status]})
+```
+
+A single call adds its own the same way, `request_options={"hooks": {"on_request": [add_tenant]}}` or `{"hooks": [Tracing()]}`: they run after the client's, never instead of them.
+
+**Two spellings, one per place.** `hooks` takes a list of hook objects or the `{"on_request": [...], "on_response": [...]}` dict, on the client and in `request_options` alike — not a mix of the two in one place. A hook that keeps state between the request and its response is a class. A key other than those two is a type error, and is ignored at run time.
+
+**When they run.** On every attempt, retries included, after authentication: the client's hooks, then the call's.
+
+**On `AsyncFrankfurterApiClient`** the same shape is `AsyncSdkHook`, whose methods are `async def` and take an `AsyncHookContext` and an `AsyncHttpResponse`; the dict takes `async def` functions under the same two keys, and a call's hooks go in `AsyncRequestOptions`. A hook of the other client's flavour is a type error, not a run-time check.
+
+**Changing the response.** The retry decision and the result read the response the last hook returns; the log line shows what the server sent. A hook that reads the body must return a response that still carries it, and one that returns a different response must close the original or keep it inside.
+
 ## Best Practices
 
 > [!TIP]

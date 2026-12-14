@@ -2,15 +2,15 @@ from . import enums
 from .currency import Currency, CurrencyDict
 from .currency_detail import CurrencyDetail, CurrencyDetailDict
 from .not_found import NotFound, NotFoundDict
-from .not_found1 import NotFound1, NotFound1Dict
+from .not_found_model import NotFoundModel, NotFoundModelDict
 from .peg import Peg, PegDict
 from .provider import Provider, ProviderDict
-from .provider2 import Provider2, Provider2Dict
+from .provider_rate import ProviderRate, ProviderRateDict
 from .rate import Rate, RateDict
 from .service_unavailable import ServiceUnavailable, ServiceUnavailableDict
-from .service_unavailable1 import ServiceUnavailable1, ServiceUnavailable1Dict
+from .service_unavailable_model import ServiceUnavailableModel, ServiceUnavailableModelDict
 from .unprocessable_entity import UnprocessableEntity, UnprocessableEntityDict
-from .unprocessable_entity1 import UnprocessableEntity1, UnprocessableEntity1Dict
+from .unprocessable_entity_model import UnprocessableEntityModel, UnprocessableEntityModelDict
 
 __all__ = [
     "enums",
@@ -19,23 +19,23 @@ __all__ = [
     "CurrencyDetailDict",
     "CurrencyDict",
     "NotFound",
-    "NotFound1",
-    "NotFound1Dict",
     "NotFoundDict",
+    "NotFoundModel",
+    "NotFoundModelDict",
     "Peg",
     "PegDict",
     "Provider",
-    "Provider2",
-    "Provider2Dict",
     "ProviderDict",
+    "ProviderRate",
+    "ProviderRateDict",
     "Rate",
     "RateDict",
     "ServiceUnavailable",
-    "ServiceUnavailable1",
-    "ServiceUnavailable1Dict",
     "ServiceUnavailableDict",
+    "ServiceUnavailableModel",
+    "ServiceUnavailableModelDict",
     "UnprocessableEntity",
-    "UnprocessableEntity1",
-    "UnprocessableEntity1Dict",
     "UnprocessableEntityDict",
+    "UnprocessableEntityModel",
+    "UnprocessableEntityModelDict",
 ]

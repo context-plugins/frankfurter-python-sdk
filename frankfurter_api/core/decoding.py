@@ -17,11 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Final, Generic, Protocol, TypeVar
 
 from pydantic import TypeAdapter
+from pydantic_core import from_json
 from typing_extensions import TypeForm
 
+from ._internal.sse_parser import SseFrame
 from ._internal.subscripts import SubscriptOnly
 from ._internal.wire import parse_json
 from .adapters import adapter_for
@@ -361,16 +364,17 @@ class EventStreamDecoder(Generic[T]):
     Hands the open connection to the :class:`EventStream` it builds, exactly as :class:`FileDecoder`
     does with its file: the body is the payload, so nothing is read here.
 
-    ``decode_data`` is how each event's ``data`` becomes a ``T`` -- the adapter's JSON entry point or
-    its plain-value one, chosen by the factory that built this -- and ``sentinel`` is the ``data``
-    value that ends the stream, ``None`` where the operation declares none. The format is which
-    callable was handed in, never a flag read at runtime."""
+    ``decode_frame`` is how each event becomes a ``T`` -- one of the ``_decode_*`` functions below
+    with its adapter bound, chosen by the factory that built this -- and ``sentinel`` is the ``data``
+    value that ends the stream, ``None`` where the operation declares none. The function is handed the
+    whole frame and decides what of it to decode; which one was handed in is the format, never a flag
+    read at runtime."""
 
-    decode_data: Callable[[str], T]
+    decode_frame: Callable[[SseFrame], T]
     sentinel: str | None
 
     def decode(self, response: HttpResponse) -> EventStream[T]:
-        return EventStream(response, self.decode_data, self.sentinel)
+        return EventStream(response, self.decode_frame, self.sentinel)
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,11 +384,11 @@ class AsyncEventStreamDecoder(Generic[T]):
     ``async def`` with nothing awaited, as :class:`AsyncFileDecoder` is: the payload is ready, and the
     keyword is what makes this decoder unusable at the sync seam."""
 
-    decode_data: Callable[[str], T]
+    decode_frame: Callable[[SseFrame], T]
     sentinel: str | None
 
     async def decode(self, response: AsyncHttpResponse) -> AsyncEventStream[T]:
-        return AsyncEventStream(response, self.decode_data, self.sentinel)
+        return AsyncEventStream(response, self.decode_frame, self.sentinel)
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,60 +400,84 @@ class EventStreamDecoderBuilder(Generic[T]):
     call left off is an ``[arg-type]`` build failure rather than a stream that never ends. The
     sentinel is keyword-only, so a positional one is a build failure too."""
 
-    decode_data: Callable[[str], T]
+    decode_frame: Callable[[SseFrame], T]
 
     def __call__(self, *, sentinel: str | None = None) -> ResponseDecoder[EventStream[T]]:
-        return EventStreamDecoder(self.decode_data, sentinel)
+        return EventStreamDecoder(self.decode_frame, sentinel)
 
 
 @dataclass(frozen=True, slots=True)
 class AsyncEventStreamDecoderBuilder(Generic[T]):
     """The twin of :class:`EventStreamDecoderBuilder`, yielding the async decoder."""
 
-    decode_data: Callable[[str], T]
+    decode_frame: Callable[[SseFrame], T]
 
     def __call__(self, *, sentinel: str | None = None) -> AsyncResponseDecoder[AsyncEventStream[T]]:
-        return AsyncEventStreamDecoder(self.decode_data, sentinel)
+        return AsyncEventStreamDecoder(self.decode_frame, sentinel)
 
 
-def _validates_json(adapter: TypeAdapter[Any]) -> Callable[[str], Any]:
-    """An event's ``data`` parsed and validated in one pass, for an event stream carrying JSON.
+def _decode_json_data(adapter: TypeAdapter[T], frame: SseFrame) -> T:
+    """A frame's ``data`` parsed and validated in one pass, for an event stream carrying JSON.
 
     The adapter's own JSON entry point rather than a parse followed by a validation: one pass, no
     intermediate Python object, on a path that runs once per event rather than once per response.
-    That is why the two event factories name an entry point where the two buffered ones name a
-    ``parse`` -- the step they share comes *after* the adapter there, and *is* the adapter here.
+    That is why the event factories name a whole step where the two buffered ones name a ``parse`` --
+    the step they share comes *after* the adapter there, and *is* the adapter here. The frame's
+    name is not read.
 
     Args:
         adapter: The adapter for the subscripted event type.
+        frame: The event as the parser dispatched it.
 
     Returns:
-        A callable turning one event's ``data`` into that type."""
-    return adapter.validate_json
+        The frame's ``data`` as that type."""
+    return adapter.validate_json(frame.data)
 
 
-def _validates_value(adapter: TypeAdapter[Any]) -> Callable[[str], Any]:
-    """An event's ``data`` validated as the value it already is, for an event stream carrying text.
+def _decode_text_data(adapter: TypeAdapter[T], frame: SseFrame) -> T:
+    """A frame's ``data`` validated as the value it already is, for an event stream carrying text.
 
     ``[str]`` passes the string through and ``[int]`` coerces it, exactly as ``text_decoder[int]``
-    would; see :func:`_validates_json`.
+    would; see :func:`_decode_json_data`. The frame's name is not read.
 
     Args:
         adapter: The adapter for the subscripted event type.
+        frame: The event as the parser dispatched it.
 
     Returns:
-        A callable turning one event's ``data`` into that type."""
-    return adapter.validate_python
+        The frame's ``data`` as that type."""
+    return adapter.validate_python(frame.data)
+
+
+def _decode_json_item(adapter: TypeAdapter[T], frame: SseFrame) -> T:
+    """The whole frame as one object, ``{"event": ..., "data": ...}``, for a schema describing the event.
+
+    The name on the ``event:`` line becomes the ``event`` key and the ``data``, parsed as JSON, the
+    ``data`` key. So a union tagged on ``event`` routes an event exactly as it would out of a JSON
+    body: ``validate_python`` over a parsed value is what the buffered ``json_decoder`` runs.
+
+    The data is parsed *before* the object is built, never joined into a JSON string. Data that is
+    not one JSON value fails as JSON, and nothing inside it can add a second ``event`` key. Empty data
+    is ``None``: an arm that requires its ``data`` refuses it, and a name no arm lists keeps it.
+
+    Args:
+        adapter: The adapter for the subscripted event type.
+        frame: The event as the parser dispatched it.
+
+    Returns:
+        The frame as that type."""
+    return adapter.validate_python({"event": frame.event, "data": from_json(frame.data) if frame.data else None})
 
 
 @dataclass(frozen=True, slots=True)
 class _EventDecoderFactory(SubscriptOnly):
-    """``json_event_decoder[T](sentinel=...)`` / ``text_event_decoder[T](...)`` -- an event stream.
+    """``json_event_decoder[T](sentinel=...)`` and its two siblings, ``text_`` and ``item_`` -- an event stream.
 
-    One class for two formats, for the reason :class:`_BufferedDecoderFactory` gives: both produce
-    the same thing, an :class:`EventStreamDecoderBuilder` whose ``T`` is the subscript. ``read_data``
+    One class for three readings, for the reason :class:`_BufferedDecoderFactory` gives: all produce
+    the same thing, an :class:`EventStreamDecoderBuilder` whose ``T`` is the subscript. ``decode_frame``
     is the whole difference between them, and it may be a field because it carries no type of its
-    own; only the return *shape* may not.
+    own; only the return *shape* may not. The subscript binds its adapter, so what a stream
+    holds is a plain ``frame -> T`` callable.
 
     The subscript is a ``TypeForm``, exactly as ``json_decoder``'s is, so a union alias such as a
     discriminated event union routes each event through its ``WireDiscriminator``. What comes back is
@@ -458,12 +486,12 @@ class _EventDecoderFactory(SubscriptOnly):
     be omitted (``[operator]``); the one inherited from :class:`SubscriptOnly` is checker-invisible
     and only guides."""
 
-    read_data: Callable[[TypeAdapter[Any]], Callable[[str], Any]]
+    decode_frame: Callable[[TypeAdapter[Any], SseFrame], Any]
     factory_name: str
     spelling: str
 
     def __getitem__(self, declared: TypeForm[T]) -> EventStreamDecoderBuilder[T]:
-        return EventStreamDecoderBuilder(self.read_data(adapter_for(declared)))
+        return EventStreamDecoderBuilder(partial(self.decode_frame, adapter_for(declared)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,25 +502,38 @@ class _AsyncEventDecoderFactory(SubscriptOnly):
     round: an :class:`AsyncEventStreamDecoderBuilder` builds a decoder the sync seam cannot take, so
     the flavour is exactly what may not become data."""
 
-    read_data: Callable[[TypeAdapter[Any]], Callable[[str], Any]]
+    decode_frame: Callable[[TypeAdapter[Any], SseFrame], Any]
     factory_name: str
     spelling: str
 
     def __getitem__(self, declared: TypeForm[T]) -> AsyncEventStreamDecoderBuilder[T]:
-        return AsyncEventStreamDecoderBuilder(self.read_data(adapter_for(declared)))
+        return AsyncEventStreamDecoderBuilder(partial(self.decode_frame, adapter_for(declared)))
 
 
 json_event_decoder: Final = _EventDecoderFactory(
-    _validates_json,
+    _decode_json_data,
     "json_event_decoder",
     "decoder=json_event_decoder[T](), e.g. json_event_decoder[Chunk](sentinel='[DONE]')",
 )
 text_event_decoder: Final = _EventDecoderFactory(
-    _validates_value, "text_event_decoder", "decoder=text_event_decoder[T](), e.g. text_event_decoder[str]()"
+    _decode_text_data, "text_event_decoder", "decoder=text_event_decoder[T](), e.g. text_event_decoder[str]()"
 )
 async_json_event_decoder: Final = _AsyncEventDecoderFactory(
-    _validates_json, "async_json_event_decoder", "decoder=async_json_event_decoder[T]()"
+    _decode_json_data, "async_json_event_decoder", "decoder=async_json_event_decoder[T]()"
 )
 async_text_event_decoder: Final = _AsyncEventDecoderFactory(
-    _validates_value, "async_text_event_decoder", "decoder=async_text_event_decoder[T]()"
+    _decode_text_data, "async_text_event_decoder", "decoder=async_text_event_decoder[T]()"
+)
+item_event_decoder: Final = _EventDecoderFactory(
+    _decode_json_item, "item_event_decoder", "decoder=item_event_decoder[T](), e.g. item_event_decoder[TaskEvent]()"
+)
+"""An event stream whose schema describes the whole event: ``item_event_decoder[T]()``.
+
+For an operation whose ``text/event-stream`` media type declares ``x-sse-item-schema: true``. ``T`` is
+validated from ``{"event": <the name on the event: line>, "data": <the data, parsed as JSON>}``, where
+``json_event_decoder[T]`` validates the ``data`` alone -- so a union tagged on ``event`` routes by the
+name the server sent. An event with no ``event:`` line is named ``message``. Takes ``sentinel=`` as its
+siblings do, matched against the ``data``."""
+async_item_event_decoder: Final = _AsyncEventDecoderFactory(
+    _decode_json_item, "async_item_event_decoder", "decoder=async_item_event_decoder[T]()"
 )

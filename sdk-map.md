@@ -54,7 +54,7 @@ run(main())
 
 Alternatively, scope it — `async with AsyncFrankfurterApiClient(...) as client:` closes the pool on exit.
 
-`AsyncClient` (`frankfurter_api/async_client.py`) mirrors `Client` method for method, each endpoint method a coroutine. It takes the same keywords, except that each client accepts only its own transport and — where the **Async Type** column differs — only its own flavor.
+`AsyncClient` (`frankfurter_api/async_client.py`) mirrors `Client` method for method, each endpoint method a coroutine. It takes the same keywords, except that each client accepts only its own transport and — where the **Async Type** column differs — only its own flavour.
 
 `Client` and `AsyncClient` are aliases of `FrankfurterApiClient` and `AsyncFrankfurterApiClient` — the names tracebacks and `repr()` show; all four import from the root.
 
@@ -67,6 +67,8 @@ Every operation is a method on the client. Every constructor argument is optiona
 | `base_url` | `str \| None` | `str \| None` | `None` |
 | `timeout` | `float` | `float` | `30.0` seconds |
 | `retry_options` | `int \| RetryOptionsOrDict \| None` | `int \| RetryOptionsOrDict \| None` | `None` |
+| `logging_options` | `LoggingOptionsOrDict \| None` | `LoggingOptionsOrDict \| None` | `None` |
+| `hooks` | `Sequence[SdkHook] \| SdkHooksDict \| None` | `Sequence[AsyncSdkHook] \| AsyncSdkHooksDict \| None` | `None` |
 | `custom_http_client` | `HttpClient \| None` | — | `None` |
 | `custom_async_http_client` | — | `AsyncHttpClient \| None` | `None` |
 
@@ -75,7 +77,12 @@ The types those columns name — where each imports from and, for a credentials 
 | Type | Import from | Shape |
 | --- | --- | --- |
 | `RetryOptionsOrDict` | `frankfurter_api.core` | a retry count, `RetryOptions`, or a dict: `max_retries: int` · `initial_delay: float` · `backoff_factor: float` · `max_delay: float` · `max_jitter: float` · `status_codes_to_retry: frozenset[int]` · `http_methods_to_retry: frozenset[HttpMethod]` |
-| `HttpClient` | `frankfurter_api.core` | protocol — `send(request: HttpRequest) -> HttpResponse` · `close()`; `send` returns once the head has arrived and never reads the body, and raises `TransportError` (from `core`) when no response arrives — anything else it raises is never retried |
+| `LoggingOptionsOrDict` | `frankfurter_api.core` | `LoggingOptions` or a dict: `log_request_headers: bool` · `log_response_headers: bool` · `log_request_body: bool` · `body_size_limit: int` · `redaction_placeholder: str` · `unmask_headers: AbstractSet[str]` · `mask_headers: AbstractSet[str]` · `mask_keys: AbstractSet[str]` |
+| `SdkHook` | `frankfurter_api.core` | protocol — `before_request(request: HttpRequest, context: HookContext) -> HttpRequest` · `after_response(response: HttpResponse, context: HookContext) -> HttpResponse`; subclass it and override either, or pass plain functions as an `SdkHooksDict` |
+| `SdkHooksDict` | `frankfurter_api.core` | dict — `on_request`: functions `(HttpRequest, HookContext) -> HttpRequest` · `on_response`: functions `(HttpResponse, HookContext) -> HttpResponse`; both optional, the `on_request` ones run first, any other key is ignored |
+| `HttpClient` | `frankfurter_api.core` | protocol — `send(request: HttpRequest) -> HttpResponse` · `close()`; `send` returns once the head has arrived and never reads the body, and raises `SdkConnectionError` (from `core`; `SdkTimeoutError` for a timeout) when no response arrives, as the response's reads do for a body they cannot deliver, naming the call as `request.method` and `safe_url(request.url)` — anything else it raises is never retried |
+| `AsyncSdkHook` | `frankfurter_api.core` | protocol — the same two methods as `async def`, taking `AsyncHookContext` and `AsyncHttpResponse`; `async def` functions go in an `AsyncSdkHooksDict` |
+| `AsyncSdkHooksDict` | `frankfurter_api.core` | dict — the same two keys, each function `async def`, taking `AsyncHookContext` and, for a response, `AsyncHttpResponse` |
 | `AsyncHttpClient` | `frankfurter_api.core` | protocol — `async send(request: HttpRequest) -> AsyncHttpResponse` · `async aclose()`; the same obligation, awaited |
 
 ### Retries — on by default
@@ -98,6 +105,33 @@ The wait before retry *n* is `initial_delay × backoff_factor^(n−1)` plus up t
 
 A single call overrides two of these through `request_options` (`frankfurter_api/core/request_options.py`): `max_retries` and `status_codes_to_retry`, each merged over the client's policy field by field — `request_options={"max_retries": 0}` turns retrying off for that one call and leaves every other call alone.
 
+### Logging — off by default
+
+Every HTTP exchange is written through the standard `logging` module under the `frankfurter_api` logger, and the SDK configures nothing itself. Set that logger's level to turn it on: INFO writes the request line and a 2xx response line, WARNING a non-2xx response line and each retry, ERROR a call that ends in an exception, and DEBUG the header dumps and the request body that the flags below turn on. Or set `FRANKFURTER_API_LOG=info|debug` before the process starts: it sets the level, turns the three flags on for `debug`, and adds a stderr handler only where nothing listens.
+
+`LoggingOptions` fields (source: `frankfurter_api/core/logging.py`). Pass only the fields you change; each one left out takes its default, and a name set you pass replaces its default:
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `log_request_headers` | `bool` | `False` |
+| `log_response_headers` | `bool` | `False` |
+| `log_request_body` | `bool` | `False` |
+| `body_size_limit` | `int` (bytes) | `32768` |
+| `redaction_placeholder` | `str` | `"REDACTED"` |
+| `unmask_headers` | `AbstractSet[str]` | `frozenset()` |
+| `mask_headers` | `AbstractSet[str]` | `frozenset()` |
+| `mask_keys` | `AbstractSet[str]` | `frozenset({"sig", "signature", "access_token", "apikey", "api_key", "client_secret", "password", "refresh_token", "code", "assertion", "client_assertion"})` |
+
+A single call is quietened through `request_options` (`frankfurter_api/core/request_options.py`): `log_level`, a `logging` level constant, is a floor below which that call's records are not written; it never turns a dump or the body on. A header value prints `REDACTED` unless its name is on the runtime's safe list, a query value unless its key is a paging name, and a form field whose key is in `mask_keys` always; a JSON body prints as sent; a response body is never logged.
+
+### Hooks — none by default
+
+A hook is caller code run on every attempt of every request, retries included (source: `frankfurter_api/core/hooks.py`). `before_request` runs after authentication and before the request line is logged, and returns the request to send: the one it was given, or a `dataclasses.replace` of it. `after_response` runs after the response line and the 401 check and before the retry decision, and returns the response the call acts on. The client's hooks run first, in order, then the call's.
+
+A single call adds hooks through `request_options` (`frankfurter_api/core/request_options.py`): `hooks`, a list of hooks or an `SdkHooksDict`, appended to the client's and never replacing them. The client keeps the hooks it was given uncopied, so a list changed after construction is read by the next call. On the async client the per-call options are `AsyncRequestOptions`, whose `hooks` are `AsyncSdkHook` or an `AsyncSdkHooksDict`; a hook of the other flavour is a type error, and nothing is checked at run time.
+
+A hook that raises ends the call with that exception, after any open response is closed. The one exception is `SdkConnectionError` raised from `before_request` naming the call, `safe_url(context.url)`: the attempt is retried as a failed send, under the same method and retry-count rules as a transport failure. Raised from `after_response`, it ends the call like any other exception.
+
 ---
 
 ## Error-handling model (read once — applies to every operation)
@@ -107,17 +141,24 @@ Every operation is reached in two response modes:
 - **Parsed call.** Returns the decoded payload and raises `ApiError` on an error status, with the decoded body on `.error` and the status on `.status_code`.
 - **Raw call.** Reached through `.with_raw_response`; returns `ApiResult` — `Success` or `Failure` — and never raises for an API error. Read `.payload` on a `Success` or `.error` on a `Failure`; both carry `.status_code` and `.headers`.
 
+Everything a call raises derives from `SdkError`, so one `except SdkError` covers any number of calls; every member names the call as `.method` and `.url` and keeps what caused it on `__cause__`. Besides `ApiError`, three members raise in **both** modes: `ResponseDecodeError` for a body its declared type rejects, `SdkConnectionError` for no usable response (`SdkTimeoutError` when it timed out) and `AuthSchemeError` for a credential that could not be applied. `ApiError` and `ResponseDecodeError` are siblings, so `except ApiError` never catches a 2xx that broke its contract.
+
 What `.error` holds is fixed per operation. There are two cases:
 
-- **Case A — typed error.** The operation documents at least one error status, so `frankfurter_api/errors/` declares a union alias over the bodies those statuses map to — `RawError` is always its last arm, for any undocumented status — and `.error` is annotated with that alias. Narrow it with `isinstance`. The operation blocks name the alias and the status each arm maps from.
+- **Case A — typed error.** The operation documents at least one error status, so `frankfurter_api/errors/` declares a union alias over the bodies those statuses map to — `RawError` is always its last arm, for any undocumented status — and `.error` is annotated with that alias. Narrow it with a `match` class pattern or `isinstance`. The operation blocks name the alias and the status each arm maps from.
 - **Case B — raw error.** The operation documents no error status; `.error` is `RawError` (`frankfurter_api/core/results.py`): `status_code: int` · `content: bytes` · `text(encoding="utf-8"): str` · `json(): Any`.
 
 Core runtime types (`frankfurter_api/core/`) — public members with their **declared types**, verbatim from source:
 
 | Type | Public members | Source |
 | --- | --- | --- |
-| `ApiError` — raised by every parsed call; `.error` is a Case A alias from `frankfurter_api/errors/` or `RawError` | `error: E` · `status_code: int` · `headers: Mapping[str, str]` | `frankfurter_api/core/exceptions.py` |
-| `ApiResult[T, E]` — returned by every raw call; the `Success[T] \| Failure[E]` union | `payload: T` (on `Success`) · `error: E` (on `Failure`) · `status_code: int` · `headers: Mapping[str, str]` (both on either) | `frankfurter_api/core/results.py` |
+| `SdkError` — the root of everything a call raises | `method: HttpMethod` · `url: str` — the path rendered, no query; the cause on `__cause__` | `frankfurter_api/core/exceptions.py` |
+| `ApiError` — raised by every parsed call; `.error` is a Case A alias from `frankfurter_api/errors/` or `RawError` | `error: E` · `status_code: int` · `headers: Mapping[str, str]` · `method: HttpMethod` · `url: str` | `frankfurter_api/core/exceptions.py` |
+| `ResponseDecodeError` — a body its declared type rejects, in both modes | `status_code: int` · `headers: Mapping[str, str]` · `method` · `url` | `frankfurter_api/core/exceptions.py` |
+| `SdkConnectionError` — no usable response, in both modes | `method` · `url`; the HTTP library's exception on `__cause__` | `frankfurter_api/core/exceptions.py` |
+| `SdkTimeoutError` — the `SdkConnectionError` that timed out | `timeout: float` · `method` · `url` | `frankfurter_api/core/exceptions.py` |
+| `AuthSchemeError` — a credential that could not be applied, in both modes | `scheme_failures: tuple[Exception, ...]` · `method` · `url` | `frankfurter_api/core/exceptions.py` |
+| `ApiResult[T, E]` — returned by every raw call; the `Success[T] \| Failure[E]` union | `payload: T` (on `Success`) · `error: E` (on `Failure`) · `status_code: int` · `headers: Mapping[str, str]` · `method: HttpMethod` · `url: str` (all four on either) | `frankfurter_api/core/results.py` |
 | `RawError` | `status_code: int` · `content: bytes` · `text(encoding="utf-8"): str` · `json(): Any` | `frankfurter_api/core/results.py` |
 
 Typed error bodies (the arms of a Case A alias) are ordinary models — no special handling. The operation's **Type sources** table gives the module that declares each one; read field names, declared types and JSON aliases there, as for any other model.
@@ -126,13 +167,34 @@ Typed error bodies (the arms of a Case A alias) are ordinary models — no speci
 try:
     response = client.get_currency("USD")
 except ApiError as e:
-    # Case A — typed error: e.error is GetCurrencyErrorBody
-    if isinstance(e.error, NotFound1):
-        # Handle 404
-        print(e.error)
-    if isinstance(e.error, RawError):
-        # Any other error status
-        print(e.status_code, e.error.text())
+    # Case A — typed error: e.error is GetCurrencyErrorBody.
+    match e.error:
+        case NotFoundModel():
+            # Handle 404.
+            print(e.status_code, e.error)
+        case RawError():
+            # Any other error status.
+            print(e.status_code, e.error.text())
+except ResponseDecodeError as e:
+    # Body rejected by its declared type.
+    print(f"{e.status_code}: undecodable body ({type(e.__cause__).__name__})")
+except SdkTimeoutError as e:
+    # No response, body or next event in time.
+    print(f"{e.method} {e.url} timed out after {e.timeout} s")
+except SdkConnectionError as e:
+    # Refused, dropped, or cut off mid-body.
+    print(f"{e.method} {e.url} could not connect: {e.__cause__!r}")
+except AuthSchemeError as e:
+    # A credential could not be applied; one failure per scheme tried.
+    for failure in e.scheme_failures:
+        print(f"{e.method} {e.url} unauthenticated: {failure}")
+except SdkError as e:
+    # A member added later.
+    print(e)
+except Exception as e:
+    # Not a call failure: input refused before sending (ValueError), a handler you wrote raising, or a bug here.
+    print(f"not a call failure: {e!r}")
+    raise e
 ```
 
 **Raw (`.with_raw_response`) variants: present on every operation** — the same call returns `ApiResult` instead of raising, with the same body on `Failure.error`. Of **5 operations**, **3 are Case A (typed)** and **2 are Case B (raw)**.
@@ -150,7 +212,7 @@ Each links to a sub-page with one block per operation, headed by its full access
 | **Four spellings, one signature** — the same method name and parameters on `Client` and `AsyncClient`, each also reachable through `.with_raw_response`; the async twin is a coroutine to `await`, with the same return types and error case, and where the **Async Type** column differs, pass the type it names | Getting a client |
 | **Parsed raises, raw returns** — `ApiError` versus `ApiResult` | Error-handling model |
 | **Case B error is always `RawError`** — also the last arm of every Case A alias, where a block's **Error arms** bullet ends in it | Error-handling model |
-| **A trailing `request_options`** — keyword-only and optional, for per-call overrides such as a timeout, extra headers, `max_retries` or `status_codes_to_retry`; every signature ends with it | here (`frankfurter_api/core/request_options.py`), Retries |
+| **A trailing `request_options`** — keyword-only and optional, for per-call overrides such as a timeout, extra headers, `max_retries`, `status_codes_to_retry`, `log_level` or `hooks`; every signature ends with it | here (`frankfurter_api/core/request_options.py`), Retries, Logging, Hooks |
 | **Base URL `https://api.frankfurter.dev/v2`** — this SDK's only server; override it with `base_url="https://…"` | Servers & auth |
 | **Parameter names are literal** — signatures are generated code verbatim, and everything behind the bare `*` must be passed by name | here |
 | **A parameter's wire name is its Python name** — sent as-is on the path, query string, header or body, unless the block's **Params** bullet carries a wire name beside the role | here |
@@ -159,9 +221,9 @@ Each links to a sub-page with one block per operation, headed by its full access
 
 Sub-pages chunk per `###` block: each block is self-contained given the table above, and assumes this page is loaded beside it.
 
-| Controller | Ops | Page |
-| --- | --- | --- |
-| `client` (root) | 5 | [map/operations/client.md](map/operations/client.md) |
+| Controller | Class | Ops | Page |
+| --- | --- | --- | --- |
+| `client` (root) | `FrankfurterApiClient` / `AsyncFrankfurterApiClient` | 5 | [map/operations/client.md](map/operations/client.md) |
 
 ---
 
@@ -187,7 +249,7 @@ Import paths by content type (`from <package> import <Name>`):
 | Models | `frankfurter_api.models` |
 | Enums | `frankfurter_api.models.enums` |
 | Error aliases | `frankfurter_api.errors` |
-| Core runtime (`ApiError`, `ApiResult`, `RawError`, …) | `frankfurter_api.core` |
+| Core runtime (`SdkError`, `ApiError`, `ApiResult`, `RawError`, …) | `frankfurter_api.core` |
 
 ---
 

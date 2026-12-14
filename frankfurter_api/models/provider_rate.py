@@ -5,7 +5,7 @@ from typing_extensions import NotRequired, TypedDict
 from ..core import UNSET, Date, Optional, SdkBaseModel
 
 
-class Provider2(SdkBaseModel):
+class ProviderRate(SdkBaseModel):
     key: str
     """Provider key"""
 
@@ -19,7 +19,7 @@ class Provider2(SdkBaseModel):
     """Present and true when this entry did not contribute to the blended rate"""
 
 
-class Provider2Dict(TypedDict):
+class ProviderRateDict(TypedDict):
     key: str
     date: Date
     rate: float

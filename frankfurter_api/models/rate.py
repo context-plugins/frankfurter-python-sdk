@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing_extensions import NotRequired, TypedDict
 
 from ..core import UNSET, Date, Optional, SdkBaseModel
-from .provider2 import Provider2, Provider2Dict
+from .provider_rate import ProviderRate, ProviderRateDict
 
 
 class Rate(SdkBaseModel):
@@ -19,7 +19,7 @@ class Rate(SdkBaseModel):
     rate: float
     """Exchange rate value"""
 
-    providers: Optional[list[Provider2]] = UNSET
+    providers: Optional[list[ProviderRate]] = UNSET
     """Per-provider rates for this pair. Present only when ``expand=providers`` is set. Each entry has the provider's
     observation date and published rate (rebased to the row's base). Entries with ``excluded: true`` did not contribute
     to the blended ``rate`` — either flagged as outliers by the consensus filter, or overridden by a currency peg.
@@ -31,4 +31,4 @@ class RateDict(TypedDict):
     base: str
     quote: str
     rate: float
-    providers: NotRequired[list[Provider2Dict]]
+    providers: NotRequired[list[ProviderRateDict]]

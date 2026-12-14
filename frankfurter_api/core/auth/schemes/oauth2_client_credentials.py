@@ -5,14 +5,16 @@ whole request is a ``grant_type``, the scopes, and whatever the placement contri
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Generic, TypeAlias
 
 from pydantic import ConfigDict, Field
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import NotRequired, Self, TypedDict
 
 from ...bodies import form_body
-from ...decoding import async_json_decoder, json_decoder
+from ...decoding import async_json_decoder, json_decoder, raw_error_response
 from ...params import UrlTemplate, param
 from ...raw_client import AsyncRawClient, RawClient
 from ...results import unwrap
@@ -22,7 +24,6 @@ from ..models import (
     OAuthParams,
     OAuthToken,
     ScopeT,
-    oauth_error_response,
     scope_params,
 )
 
@@ -39,6 +40,38 @@ class ClientCredentials(OAuth2Credentials, Generic[ScopeT]):
     client_id: str
     client_secret: str = Field(repr=False)
     scopes: list[ScopeT] | None = None
+
+    @classmethod
+    def from_environment(cls, *, client_id_env: str, client_secret_env: str, scopes_env: str) -> Self | None:
+        """The credential from the environment, or ``None`` unless the client id and secret are both set.
+
+        All-or-nothing on the required members: one set without the other is no credential at all, never
+        half of one. An optional member is read when set. A value the model rejects raises exactly as the
+        same value passed in code would, so a typo surfaces at construction.
+
+        Args:
+            client_id_env: The complete name of the variable holding the client identifier.
+            client_secret_env: The complete name of the variable holding its secret.
+            scopes_env: The complete name of the variable holding the scopes, space-delimited; optional.
+
+        Returns:
+            The validated credential, or ``None`` when a required variable is unset or blank. A value is
+            read with the whitespace around it removed.
+
+        Raises:
+            ValidationError: If the scopes name one this flow does not declare -- when called on the class
+                subscripted with the flow's vocabulary."""
+        client_id = os.environ.get(client_id_env, "").strip()
+        client_secret = os.environ.get(client_secret_env, "").strip()
+        if not (client_id and client_secret):
+            return None
+        return cls.model_validate(
+            {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "scopes": os.environ.get(scopes_env, "").split() or None,
+            }
+        )
 
     @classmethod
     def coerce(cls, value: ClientCredentialsOrDict[ScopeT]) -> ClientCredentials[ScopeT]:
@@ -69,20 +102,22 @@ ClientCredentialsOrDict: TypeAlias = ClientCredentials[ScopeT] | ClientCredentia
 """What a client-credentials credential accepts: the typed model, or a mapping of the same keys."""
 
 
-def _token_params(credentials: ClientCredentials[ScopeT]) -> OAuthParams:
+def _token_params(scopes: Sequence[str] | None) -> OAuthParams:
     """RFC 6749 §4.4.2's token request, minus the client's own credentials.
 
     Shared by both flavours rather than duplicated, so an edit cannot land in one only.
 
     Args:
-        credentials: The configured client credentials.
+        scopes: The scopes to request, or ``None`` for the provider's default.
 
     Returns:
         The ``grant_type`` and the scopes; the placement's half is spliced in by each ``fetch``."""
-    return param[str]("grant_type", "client_credentials"), *scope_params(credentials.scopes)
+    return param[str]("grant_type", "client_credentials"), *scope_params(scopes)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+# Not slotted: Python 3.10 raises ``TypeError`` when a frozen, slotted dataclass is created as
+# ``Source[Scope](...)``.
+@dataclass(frozen=True, kw_only=True)
 class ClientCredentialsTokenSource(Generic[ScopeT]):
     """The built-in :class:`TokenSource` for the client-credentials grant: POST the token request.
 
@@ -94,21 +129,23 @@ class ClientCredentialsTokenSource(Generic[ScopeT]):
     token_url: UrlTemplate
     placement: CredentialsPlacement
 
-    def fetch(self, credentials: ClientCredentials[ScopeT]) -> OAuthToken:
+    def fetch(self, credentials: ClientCredentials[ScopeT], scopes: Sequence[str] | None) -> OAuthToken:
         headers, client_params = self.placement(credentials.client_id, credentials.client_secret)
         return unwrap(
             self.client.execute(
                 http_method="POST",
                 url_template=self.token_url,
                 headers=headers,
-                body=form_body(*_token_params(credentials), *client_params),
+                body=form_body(*_token_params(scopes), *client_params),
                 decoder=json_decoder[OAuthToken],
-                error_mapper=oauth_error_response,
+                error_mapper=raw_error_response,
             )
         )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+# Not slotted: Python 3.10 raises ``TypeError`` when a frozen, slotted dataclass is created as
+# ``Source[Scope](...)``.
+@dataclass(frozen=True, kw_only=True)
 class AsyncClientCredentialsTokenSource(Generic[ScopeT]):
     """:class:`ClientCredentialsTokenSource` for the asynchronous client: the request is awaited."""
 
@@ -116,15 +153,15 @@ class AsyncClientCredentialsTokenSource(Generic[ScopeT]):
     token_url: UrlTemplate
     placement: CredentialsPlacement
 
-    async def fetch(self, credentials: ClientCredentials[ScopeT]) -> OAuthToken:
+    async def fetch(self, credentials: ClientCredentials[ScopeT], scopes: Sequence[str] | None) -> OAuthToken:
         headers, client_params = self.placement(credentials.client_id, credentials.client_secret)
         return unwrap(
             await self.client.execute(
                 http_method="POST",
                 url_template=self.token_url,
                 headers=headers,
-                body=form_body(*_token_params(credentials), *client_params),
+                body=form_body(*_token_params(scopes), *client_params),
                 decoder=async_json_decoder[OAuthToken],
-                error_mapper=oauth_error_response,
+                error_mapper=raw_error_response,
             )
         )

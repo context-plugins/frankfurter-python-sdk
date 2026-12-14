@@ -11,7 +11,7 @@ models its members name."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from typing import Protocol, TypeVar, runtime_checkable
 
 from .models import AuthParams, OAuthToken, OAuthTokenRefreshable
@@ -37,23 +37,43 @@ class AuthScheme(Protocol):
 class AsyncAuthScheme(Protocol):
     """A security scheme, as the asynchronous client sees it.
 
-    ``apply`` may return the parameters directly *or* an awaitable of them, so one synchronous method
-    satisfies this protocol **and** :class:`AuthScheme` and no async twin of a static scheme is
-    needed. A scheme that must reach the network declares ``async def apply`` and satisfies only this
-    one, which is what keeps it off the synchronous transport it could not use."""
+    ``apply`` may return the parameters directly *or* an awaitable of them, so a scheme with one
+    synchronous method satisfies this protocol **and** :class:`AuthScheme`. A scheme that awaits --
+    its credential function, or the network -- declares ``async def apply`` and satisfies only this
+    one, which is what keeps it off the synchronous client."""
 
     def apply(self) -> AuthParams | Awaitable[AuthParams]: ...
 
 
 @runtime_checkable
+class ScopedAuthScheme(AuthScheme, Protocol):
+    """A scheme that keeps one token per scope set: the client-credentials grant's.
+
+    ``for_scopes`` returns the scheme to apply for an operation listing those scopes. ``runtime_checkable``
+    because ``composition.for_scopes`` is handed a holder field typed as a plain scheme, and asks it."""
+
+    def for_scopes(self, *scopes: str) -> AuthScheme: ...
+
+
+@runtime_checkable
+class AsyncScopedAuthScheme(AsyncAuthScheme, Protocol):
+    """:class:`ScopedAuthScheme` as the asynchronous client sees it."""
+
+    def for_scopes(self, *scopes: str) -> AsyncAuthScheme: ...
+
+
+@runtime_checkable
 class RevocableAuthScheme(Protocol):
-    """A scheme whose credential can go stale before it expires.
+    """A scheme holding a credential the SDK obtained, which a 401 can show to be stale.
 
-    ``invalidate`` is a **hint, not a barrier**: it runs after a 401 and must not block, so a fetch
-    already in flight may repopulate the cache immediately afterwards. ``runtime_checkable`` because
-    ``composition.invalidate`` has to ask a scheme whose type it does not know."""
+    ``invalidate`` receives the ``Authorization`` value the rejected request carried, and is asked once per
+    401 without waiting. It drops its cached credential only if that request carried it, and returns
+    ``True`` only where a re-send would carry a different one -- the call is re-sent once on ``True``. A
+    shared scheme should also answer ``True`` for the token it last replaced, so a 401 that arrives after
+    another call renewed it is still re-sent. ``runtime_checkable`` because ``composition.invalidate`` has
+    to ask a scheme whose type it does not know."""
 
-    def invalidate(self) -> None: ...
+    def invalidate(self, authorization: str | None) -> bool: ...
 
 
 class TokenSource(Protocol[CredentialsT_contra]):
@@ -61,7 +81,8 @@ class TokenSource(Protocol[CredentialsT_contra]):
 
     Generic because the credentials differ between grants, so a mismatch is reported at the client
     constructor rather than at the first request. ``fetch`` always receives the validated credentials
-    model, never the mapping form.
+    model, never the mapping form, and the scopes to request. The scheme chose them: a source sends them
+    as given and does not read ``credentials.scopes``.
 
     Implementations:
 
@@ -70,7 +91,7 @@ class TokenSource(Protocol[CredentialsT_contra]):
       scheme's lock, so doing so deadlocks.
     - SHOULD bound their own I/O. The built-in source inherits the client's timeout."""
 
-    def fetch(self, credentials: CredentialsT_contra) -> OAuthToken: ...
+    def fetch(self, credentials: CredentialsT_contra, scopes: Sequence[str] | None) -> OAuthToken: ...
 
 
 class AsyncTokenSource(Protocol[CredentialsT_contra]):
@@ -80,7 +101,7 @@ class AsyncTokenSource(Protocol[CredentialsT_contra]):
     obtaining a token is static, so declaring it makes a synchronous source a **type** error rather
     than a ``TypeError`` at the first request."""
 
-    async def fetch(self, credentials: CredentialsT_contra) -> OAuthToken: ...
+    async def fetch(self, credentials: CredentialsT_contra, scopes: Sequence[str] | None) -> OAuthToken: ...
 
 
 class RefreshableTokenSource(TokenSource[CredentialsT_contra], Protocol[CredentialsT_contra]):
@@ -88,9 +109,10 @@ class RefreshableTokenSource(TokenSource[CredentialsT_contra], Protocol[Credenti
 
     Extends rather than replaces: ``fetch`` still runs when there is nothing to refresh, and again
     when a refresh is refused. ``refresh`` returns ``None`` for a *provider* refusal rather than
-    raising; a transport failure still propagates, as does a success whose body will not decode."""
+    raising; a transport failure still propagates, as ``SdkConnectionError``, and so does a success whose
+    body will not decode, as ``ResponseDecodeError``."""
 
-    def fetch(self, credentials: CredentialsT_contra) -> OAuthTokenRefreshable: ...
+    def fetch(self, credentials: CredentialsT_contra, scopes: Sequence[str] | None) -> OAuthTokenRefreshable: ...
 
     def refresh(self, credentials: CredentialsT_contra, refresh_token: str) -> OAuthTokenRefreshable | None: ...
 
@@ -98,6 +120,6 @@ class RefreshableTokenSource(TokenSource[CredentialsT_contra], Protocol[Credenti
 class AsyncRefreshableTokenSource(AsyncTokenSource[CredentialsT_contra], Protocol[CredentialsT_contra]):
     """:class:`RefreshableTokenSource` as the asynchronous client sees it: both members are awaited."""
 
-    async def fetch(self, credentials: CredentialsT_contra) -> OAuthTokenRefreshable: ...
+    async def fetch(self, credentials: CredentialsT_contra, scopes: Sequence[str] | None) -> OAuthTokenRefreshable: ...
 
     async def refresh(self, credentials: CredentialsT_contra, refresh_token: str) -> OAuthTokenRefreshable | None: ...

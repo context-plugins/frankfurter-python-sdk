@@ -31,11 +31,14 @@ union node alone, is the trade."""
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Any, get_args
 
 from pydantic import GetCoreSchemaHandler, Tag
 from pydantic_core import core_schema
+
+from .models import Unknown
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,39 +69,58 @@ class WireDiscriminator:
             A tagged-union schema keyed by the variants' declared tags.
 
         Raises:
-            TypeError: If an arm carries no ``Tag``, leaving its mapping value undeclared."""
+            TypeError: If ``Unknown`` appears anywhere but as the union's last arm, or another arm carries no
+                ``Tag``, leaving its mapping value undeclared."""
         property_name = self.property_name
-        arms: list[tuple[type[Any], str]] = []
-        spellings: dict[type[Any], frozenset[str]] = {}
-        for arm in get_args(source):
-            variant, *metadata = get_args(arm)
+        # The one arm with no ``Tag``: it has no mapping value, and takes every tag no other arm lists. Routing here
+        # is a lookup, so its position decides nothing -- it is held last because an untagged union does break a
+        # tie by order, and one rule for both is what a template can emit.
+        # A union listing ``Unknown`` last is open; one without it is closed, and an unlisted tag raises.
+        *tagged, last = get_args(source)
+        is_open = last is Unknown
+        if not is_open:
+            tagged.append(last)
+        if Unknown in tagged:
+            raise TypeError(f"{source!r} may carry Unknown only as its last arm")
+
+        # The one table: each mapping value and the model it selects, in the order the union lists them. Several
+        # values may select one model; the first listed is the one a model instance routes and dumps through.
+        tagged_arms: dict[str, type[Any]] = {}
+        for arm in tagged:
+            # A bare class has no ``Annotated`` arguments at all, so it is its own variant.
+            variant, *metadata = get_args(arm) or (arm,)
             tag = next((item.tag for item in metadata if isinstance(item, Tag)), None)
             if tag is None:
                 raise TypeError(f"{variant!r} carries no Tag, so WireDiscriminator has no mapping value for it")
-            arms.append((variant, tag))
-            if variant not in spellings:
-                spellings[variant] = frozenset(
-                    name for name, field in variant.model_fields.items() if property_name in (name, field.alias)
-                )
+            tagged_arms[tag] = variant
 
-        # The value a model instance dumps through, for a variant several mapping values select. It
-        # carries no tag of its own, so the union's first listing is the one deterministic answer.
-        canonical: dict[type[Any], str] = {}
-        for variant, tag in arms:
-            canonical.setdefault(variant, tag)
+        def tag_fields(variant_: type[Any]) -> frozenset[str]:
+            # The model's own field names for the tag: its Python name, or one aliased to the wire key.
+            return frozenset(
+                name for name, field in variant_.model_fields.items() if property_name in (name, field.alias)
+            )
 
-        declared = {name for names in spellings.values() for name in names}
+        declared = {name for variant in tagged_arms.values() for name in tag_fields(variant)}
         substitute = {self.companion_key} if self.companion_key is not None else set[str]()
         keys = [property_name, *sorted((declared | substitute) - {property_name})]
 
-        def read_tag(value: Any) -> str | None:
-            if not isinstance(value, dict):
-                return canonical.get(type(value))
-            for key in keys:
-                tag_ = value.get(key)
-                if isinstance(tag_, str):
-                    return tag_
-            return None
+        # The unknown arm is keyed by the class itself, never a string: a string key would share a slot with a
+        # mapping value spelled the same way and overwrite that arm's model. A class never equals a wire tag.
+        def read_tag(value: Any) -> str | type[Unknown] | None:
+            if isinstance(value, dict):
+                # 1. The tag, read from the payload.
+                for key in keys:
+                    tag_ = value.get(key)
+                    if isinstance(tag_, str):
+                        # 2. A listed tag selects its model; an unlisted one ``Unknown`` when the union is open, and
+                        # otherwise goes back to pydantic as written, which raises ``union_tag_invalid``.
+                        return tag_ if tag_ in tagged_arms or not is_open else Unknown
+                # A missing or non-string tag: pydantic raises ``union_tag_not_found``.
+                return None
+            # Not a payload but a value already built: a model instance routes by its class, an ``Unknown`` to itself.
+            if is_open and isinstance(value, Unknown):
+                return Unknown
+            return next((arm_tag for arm_tag, model in tagged_arms.items() if model is type(value)), None)
 
         # pydantic-core names the reader in both union-tag errors, so this reads ``using petKind()``
         # rather than ``using read_tag()`` -- the wire key the spec declares, which is what a caller
@@ -107,7 +129,7 @@ class WireDiscriminator:
 
         def choice(variant_: type[Any], tag_: str) -> core_schema.CoreSchema:
             schema = handler.generate_schema(variant_)
-            if spellings[variant_]:
+            if tag_fields(variant_):
                 return schema
             foreign = frozenset(keys)
 
@@ -126,4 +148,9 @@ class WireDiscriminator:
                 without_tag, schema, serialization=core_schema.wrap_serializer_function_ser_schema(with_tag)
             )
 
-        return core_schema.tagged_union_schema({tag: choice(variant, tag) for variant, tag in arms}, read_tag)
+        choices: dict[Hashable, core_schema.CoreSchema] = {}
+        for tag, variant in tagged_arms.items():
+            choices[tag] = choice(variant, tag)
+        if is_open:
+            choices[Unknown] = handler.generate_schema(Unknown)
+        return core_schema.tagged_union_schema(choices, read_tag)

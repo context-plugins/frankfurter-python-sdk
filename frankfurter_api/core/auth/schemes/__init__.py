@@ -8,14 +8,22 @@ runtime as a plain bearer token. Adding a fourth grant is one more module here a
 ``oauth2_schemes`` is the exception that earns its place: it names no grant, holding the two
 grant-agnostic tiers every flow's credentials and source are handed to."""
 
-from .api_key_auth import ApiKeyCookieScheme, ApiKeyHeaderScheme, ApiKeyQueryScheme
+from .api_key_auth import (
+    ApiKeyCookieScheme,
+    ApiKeyHeaderScheme,
+    ApiKeyQueryScheme,
+    AsyncApiKeyCookieScheme,
+    AsyncApiKeyHeaderScheme,
+    AsyncApiKeyQueryScheme,
+)
 from .basic_auth import (
+    AsyncBasicAuthScheme,
     BasicAuthCredentials,
     BasicAuthCredentialsDict,
     BasicAuthCredentialsOrDict,
     BasicAuthScheme,
 )
-from .bearer_auth import BearerAuthScheme
+from .bearer_auth import AsyncBearerAuthScheme, BearerAuthScheme
 from .oauth2_authorization_code import (
     AsyncAuthorizationCodeCredentials,
     AsyncAuthorizationCodeCredentialsDict,
@@ -56,12 +64,17 @@ __all__ = [
     "BasicAuthCredentialsDict",
     "BasicAuthCredentialsOrDict",
     "BasicAuthScheme",
+    "AsyncBasicAuthScheme",
     # http / bearer
     "BearerAuthScheme",
+    "AsyncBearerAuthScheme",
     # apiKey
     "ApiKeyHeaderScheme",
     "ApiKeyQueryScheme",
     "ApiKeyCookieScheme",
+    "AsyncApiKeyHeaderScheme",
+    "AsyncApiKeyQueryScheme",
+    "AsyncApiKeyCookieScheme",
     # oauth2 -- the two caching tiers, grant-agnostic
     "OAuth2Scheme",
     "AsyncOAuth2Scheme",

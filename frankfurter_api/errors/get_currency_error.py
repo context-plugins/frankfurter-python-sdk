@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from typing import Final, TypeAlias
 
 from ..core import ErrorMapper, RawError, decode_json
-from ..models.not_found1 import NotFound1
+from ..models.not_found_model import NotFoundModel
 
-GetCurrencyErrorBody: TypeAlias = NotFound1 | RawError
+GetCurrencyErrorBody: TypeAlias = NotFoundModel | RawError
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,7 +14,7 @@ class _GetCurrencyError:
     def map(self, status_code: int, content: bytes) -> GetCurrencyErrorBody:
         match status_code:
             case 404:
-                return decode_json[NotFound1](content)
+                return decode_json[NotFoundModel](content)
             case _:
                 return RawError(status_code, content)
 

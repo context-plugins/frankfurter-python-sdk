@@ -11,8 +11,13 @@ reaches this package -- so importing ``.schemes`` from this file would close tha
 from .composition import (
     AllSchemes,
     AnySchemes,
+    AnySchemesError,
     AsyncAllSchemes,
     AsyncAnySchemes,
+    AsyncOptionalScheme,
+    OptionalScheme,
+    UnconfiguredAuthScheme,
+    for_scopes,
     invalidate,
     is_configured,
     no_auth,
@@ -20,21 +25,20 @@ from .composition import (
 )
 from .models import (
     AuthParams,
-    OAuthError,
-    OAuthProviderError,
     OAuthToken,
     OAuthTokenRefreshable,
     client_secret_basic,
     client_secret_post,
-    oauth_error_response,
 )
 from .protocols import (
     AsyncAuthScheme,
     AsyncRefreshableTokenSource,
+    AsyncScopedAuthScheme,
     AsyncTokenSource,
     AuthScheme,
     RefreshableTokenSource,
     RevocableAuthScheme,
+    ScopedAuthScheme,
     TokenSource,
 )
 
@@ -45,15 +49,22 @@ __all__ = [
     "AuthScheme",
     "AsyncAuthScheme",
     "RevocableAuthScheme",
+    "ScopedAuthScheme",
+    "AsyncScopedAuthScheme",
     # The absent credential, and composition
     "no_auth",
+    "UnconfiguredAuthScheme",
     "is_configured",
     "resolve_auth",
     "invalidate",
+    "for_scopes",
     "AllSchemes",
     "AnySchemes",
     "AsyncAllSchemes",
     "AsyncAnySchemes",
+    "OptionalScheme",
+    "AsyncOptionalScheme",
+    "AnySchemesError",
     # Managed OAuth 2.0 -- the token source seam
     "TokenSource",
     "AsyncTokenSource",
@@ -62,9 +73,6 @@ __all__ = [
     # Managed OAuth 2.0 -- the provider's vocabulary
     "OAuthToken",
     "OAuthTokenRefreshable",
-    "OAuthProviderError",
-    "OAuthError",
-    "oauth_error_response",
     "client_secret_basic",
     "client_secret_post",
 ]

@@ -5,9 +5,9 @@ from typing_extensions import NotRequired, TypedDict
 from ..core import UNSET, Optional, SdkBaseModel
 
 
-class UnprocessableEntity1(SdkBaseModel):
+class UnprocessableEntityModel(SdkBaseModel):
     message: Optional[str] = UNSET
 
 
-class UnprocessableEntity1Dict(TypedDict):
+class UnprocessableEntityModelDict(TypedDict):
     message: NotRequired[str]

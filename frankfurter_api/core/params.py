@@ -4,15 +4,14 @@ A :class:`Param` is one query, header, path or form parameter: a key, the value 
 received, and the adapter for the type it was declared as. The declared type decides how the value
 reaches the wire -- a temporal alias carries its own serializer, so ``RFC1123DateTime`` and
 ``UnixSecondsDateTime`` render the same ``datetime`` as a string and as an int -- and is what
-dict-shaped input is validated against. How a *collection* explodes into keys is the one choice a
-type cannot express, so it stays a field (:class:`SerializationFormat`)."""
+dict-shaped input is validated against. How a collection or a mapping becomes keys is not the
+type's to say; that is ``style``."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from enum import Enum
-from typing import Any, Final, Generic, TypeVar
+from typing import Any, Final, Generic, Literal, TypeAlias, TypeVar
 
 from pydantic import TypeAdapter
 from typing_extensions import TypeForm
@@ -22,40 +21,11 @@ from .adapters import adapter_for, validation_target
 
 T = TypeVar("T")
 
+DelimitedStyle: TypeAlias = Literal["csv", "ssv", "tsv", "psv"]
+"""The styles that join a value's members with a delimiter."""
 
-class SerializationFormat(Enum):
-    """How a multi-valued *query or form* parameter explodes into keys.
-
-    Only those two destinations can honour it, because only they can repeat or subscript a key. A
-    path array folds into one comma-separated segment and a header array into one comma-separated
-    field value -- OpenAPI's default ``style: simple`` for both, and RFC 9110's own rule for a
-    repeated header -- so a path or header :class:`Param` carries this field and nothing reads it.
-    That is the price of one ``Param`` and one :func:`param` factory serving every location a
-    parameter can occupy, and it is a price rather than a defect: the alternative is a parameter
-    type per destination, and with it a generator branch deciding which to emit -- the conditional
-    emission ADR-0012 removed.
-
-    The remaining path and header styles -- ``label``, ``matrix``, ``explode: true`` -- are not
-    modelled, and cannot be from here: nothing below this module carries ``style`` or ``explode``,
-    so the default is the whole of what there is to render."""
-
-    INDEXED = "indexed"
-    """Example: variableName[0]=value1"""
-
-    UNINDEXED = "unindexed"
-    """Example: variableName[]=value1"""
-
-    PLAIN = "plain"
-    """Example: variableName=value1&variableName=value2"""
-
-    CSV = "csv"
-    """Example: variableName=value1,value2"""
-
-    TSV = "tsv"
-    r"""Example: variableName=value1\tvalue2"""
-
-    PSV = "psv"
-    """Example: variableName=value1|value2"""
+ParamStyle: TypeAlias = Literal["plain", "indexed", "unindexed", DelimitedStyle]
+"""Every style a query parameter or a form or multipart field can name."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +49,7 @@ class Param(Generic[T]):
 
     Construct it through ``param[...]``, whose subscript is where ``T`` is bound.
 
-    Two parameters compare equal when key, value and format match *and* they share an adapter.
+    Two parameters compare equal when key, value and style match *and* they share an adapter.
     Adapters are cached per type by :func:`adapter_for`, so that holds for any cacheable type; an
     unhashable type form bypasses the cache and would make two otherwise-identical parameters
     unequal. Nothing depends on it -- resolution keys on ``key`` alone."""
@@ -87,7 +57,8 @@ class Param(Generic[T]):
     key: str
     value: object
     adapter: TypeAdapter[T]
-    serialization_format: SerializationFormat = SerializationFormat.INDEXED
+    style: ParamStyle | None = None
+    """Read for a query parameter and a form or multipart field only; ``None`` means ``plain``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,14 +70,8 @@ class _DeclaredParam(Generic[T]):
 
     adapter: TypeAdapter[T]
 
-    def __call__(
-        self,
-        key: str,
-        value: T,
-        *,
-        serialization_format: SerializationFormat = SerializationFormat.INDEXED,
-    ) -> Param[T]:
-        return Param(key, value, self.adapter, serialization_format)
+    def __call__(self, key: str, value: T, *, style: ParamStyle | None = None) -> Param[T]:
+        return Param(key, value, self.adapter, style)
 
 
 class _ParamFactory(SubscriptOnly):

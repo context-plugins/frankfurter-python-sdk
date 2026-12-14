@@ -1,13 +1,32 @@
-"""The base model every domain model subclasses."""
+"""The base model every domain model subclasses, and the value held for what the SDK was not generated with."""
 
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, RootModel, model_validator
+from typing_extensions import Self
 
 from .optionality import strip_unset
+
+ExtraItemT = TypeVar("ExtraItemT")
+ExtraItemT_co = TypeVar("ExtraItemT_co", covariant=True)
+
+
+class _ExtraItemsHolder(Protocol[ExtraItemT_co]):
+    """A model seen only as the holder of its extras, which is how the two accessors below get their type.
+
+    A model states the type of its additional properties once, in its own
+    ``__pydantic_extra__: dict[str, T]`` annotation. Annotating ``self`` with this protocol lets a
+    type checker solve ``T`` from that annotation, so one accessor on the base returns ``Note`` on a
+    model whose extras are notes and ``Any`` on one that declares nothing -- pydantic's own
+    ``dict[str, Any] | None``. ``Mapping`` rather than ``dict``, so the parameter is covariant."""
+
+    @property
+    def __pydantic_extra__(self) -> Mapping[str, ExtraItemT_co] | None: ...
 
 
 class SdkBaseModel(BaseModel):
@@ -19,16 +38,23 @@ class SdkBaseModel(BaseModel):
     docstrings on fields are lifted into their schema ``description``.
 
     A field the server adds after this SDK was generated survives on the instance --
-    readable via ``model_extra``, or by attribute access unless the key collides with
-    the model API -- and is re-emitted under the key it arrived with, at every nesting
-    level. Preservation is deliberately symmetric: an unknown key a caller supplies is
-    likewise sent, so a model received from the server can be echoed back without
-    silently discarding server-side state. See
-    ``docs/designs/unknown-field-preservation.md``.
+    readable via :attr:`additional_properties`, a subscript, or ``model_extra`` -- and is
+    re-emitted under the key it arrived with, at every nesting level. Preservation is
+    deliberately symmetric: an unknown key a caller supplies is likewise sent, so a model
+    received from the server can be echoed back without silently discarding server-side
+    state. See ``docs/designs/unknown-field-preservation.md``.
+
+    That is the default, for a schema that says nothing about its additional properties or
+    says ``true``. A generated model narrows it with pydantic's own two spellings, and nothing
+    in this class changes: ``__pydantic_extra__: dict[str, T] = Field(init=False)`` where the
+    schema gives the extras a type -- every extra is then validated as ``T``, and one that is
+    not refuses the whole object -- and ``model_config = ConfigDict(extra="forbid")`` where it
+    says ``false``. ADR-0075.
 
     ``frozen`` blocks rebinding an attribute; it does not deep-freeze values. The
-    contents of a ``list``/``dict`` field and the ``model_extra`` mapping remain
-    mutable in place.
+    contents of a ``list``/``dict`` field remain mutable in place, and so does the
+    ``model_extra`` mapping of a model whose extras are untyped. A model with typed
+    extras extends :class:`SdkTypedExtrasModel`, which also freezes that mapping.
 
     :meth:`to_dict` and :meth:`to_json` are the ergonomic front door to serialization;
     ``model_dump``/``model_dump_json`` remain available for the full option set. See
@@ -42,6 +68,41 @@ class SdkBaseModel(BaseModel):
         serialize_by_alias=True,
         use_attribute_docstrings=True,
     )
+
+    @property
+    def additional_properties(self: _ExtraItemsHolder[ExtraItemT]) -> Mapping[str, ExtraItemT]:
+        """The keys this model does not declare, as a read-only mapping typed by the model itself.
+
+        ``Mapping[str, T]`` on a model that annotates ``__pydantic_extra__: dict[str, T]``, and
+        ``Mapping[str, Any]`` on one that does not; empty on a closed model. It holds the extras
+        only -- a declared field is read as an attribute -- under the keys they arrived with, so a
+        key that is not a Python name is read here.
+
+        The view cannot be written through, and on a model with typed extras neither can the
+        dict behind it, ``model_extra`` (:class:`SdkTypedExtrasModel`). An extra is set
+        when the model is built.
+
+        Returns:
+            A read-only view of the model's additional properties."""
+        return MappingProxyType(self.__pydantic_extra__ or {})
+
+    def __getitem__(self: _ExtraItemsHolder[ExtraItemT], key: str, /) -> ExtraItemT:
+        """Read one additional property by its wire key, typed as :attr:`additional_properties` is.
+
+        A subscript and not an attribute, so it can never collide with a declared field and
+        takes any key. Declared fields are not reachable here. It is a read of one extra and
+        nothing more: ``in``, ``len`` and iteration are not part of it -- use
+        :attr:`additional_properties` for those.
+
+        Args:
+            key: The key the extra arrived with.
+
+        Returns:
+            The extra's value.
+
+        Raises:
+            KeyError: If the model holds no extra under ``key``."""
+        return (self.__pydantic_extra__ or {})[key]
 
     def to_dict(
         self,
@@ -141,3 +202,99 @@ class SdkBaseModel(BaseModel):
             indent=indent,
             ensure_ascii=False,
         )
+
+
+class _ReadOnlyExtras(dict[str, Any]):
+    """The extras dict of a model with typed extras, after validation: readable, never written.
+
+    A ``dict`` and not a ``Mapping``, because pydantic-core serializes the extras only from a real
+    dict. Every mutator raises, so a value can no longer reach the wire without being validated:
+    ``model_extra[k] = v``, ``update``, ``|=`` and the rest, and ``model_copy(update=...)`` with a
+    key that is not a declared field, which pydantic writes into this dict. Copies and pickles
+    rebuild it through :meth:`__reduce__` rather than item by item, which would be a write."""
+
+    def __setitem__(self, key: str, value: Any, /) -> NoReturn:
+        _refuse_write()
+
+    def __delitem__(self, key: str, /) -> NoReturn:
+        _refuse_write()
+
+    if not TYPE_CHECKING:
+        # typeshed's dict pairs ``__ior__`` with ``__or__`` in a way no override satisfies, so the
+        # refusal is runtime-only; mypy keeps dict's own signature.
+
+        def __ior__(self, value, /):
+            _refuse_write()
+
+    def clear(self) -> NoReturn:
+        _refuse_write()
+
+    def pop(self, key: str, default: Any = None, /) -> NoReturn:
+        _refuse_write()
+
+    def popitem(self) -> NoReturn:
+        _refuse_write()
+
+    def setdefault(self, key: str, default: Any = None, /) -> NoReturn:
+        _refuse_write()
+
+    def update(self, *args: Any, **kwargs: Any) -> NoReturn:
+        _refuse_write()
+
+    def __reduce__(self) -> tuple[type[_ReadOnlyExtras], tuple[dict[str, Any]]]:
+        return (type(self), (dict(self),))
+
+
+def _refuse_write() -> NoReturn:
+    raise TypeError("additional properties are read-only; build a new model to change them")
+
+
+class SdkTypedExtrasModel(SdkBaseModel):
+    """Base class for a model whose schema gives its additional properties a type.
+
+    Everything :class:`SdkBaseModel` is, plus one guarantee: once the model is validated its extras
+    are read-only, so a value never bypasses their declared type. The model itself still states
+    that type, in its ``__pydantic_extra__: dict[str, T]`` annotation, and pydantic validates each
+    extra on the way in. But pydantic leaves ``model_extra`` a plain dict, so a write into it --
+    or ``model_copy(update=...)`` with an undeclared key -- would put an unchecked value on the
+    wire. The after-validator here swaps that dict for a read-only one.
+
+    A separate base, and not a validator on :class:`SdkBaseModel`, because an untyped bag accepts
+    any value and has nothing to protect, and a validator there would cost every model a Python
+    call per decode (ADR-0075)."""
+
+    @model_validator(mode="after")
+    def _freeze_additional_properties(self) -> Self:
+        if self.__pydantic_extra__ is not None:
+            object.__setattr__(self, "__pydantic_extra__", _ReadOnlyExtras(self.__pydantic_extra__))
+        return self
+
+
+class Unknown(RootModel[Any]):
+    """A value the SDK was not generated with: the unknown arm of every union, and the body of an unmodelled webhook.
+
+    A tagged union names it as its last arm inside ``WireDiscriminator``, which routes a string tag no arm lists to
+    it; a plain union wraps its arms as ``Annotated[<the arms> | Unknown, Field(union_mode="left_to_right")]``, so it
+    takes a value no arm accepts. ``root`` holds the JSON as it arrived, and dumping it writes the same JSON back.
+
+    Received, never built: you cannot construct one -- ``Unknown(...)`` raises ``TypeError``, as C#'s factory is
+    internal -- so every ``Unknown`` came from the API and is sent back unchanged. ``null`` is never an arm, so a
+    nullable property holds ``None`` and a non-nullable one refuses it.
+
+    Args:
+        root: The JSON value as ``json.loads`` returns it; never ``None``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        raise TypeError("Unknown cannot be constructed: it only holds a value the SDK received from the API.")
+
+    # Without this marker pydantic would call the ``__init__`` above while decoding too.
+    __init__.__dict__["__pydantic_base_init__"] = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _never_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("a union never holds null; the property holding it is nullable instead")
+        return value

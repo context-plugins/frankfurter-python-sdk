@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import cached_property
 from types import TracebackType
 
@@ -14,10 +15,13 @@ from .core import (
     Date,
     HttpClient,
     Httpx2Client,
+    LoggingOptionsOrDict,
     RawClient,
     RawError,
     RequestOptionsOrDict,
     RetryOptionsOrDict,
+    SdkHook,
+    SdkHooksDict,
     json_decoder,
     param,
     raw_error_response,
@@ -43,12 +47,18 @@ class FrankfurterApiClient(BaseFrankfurterApiClient[RawClient]):
         base_url: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         retry_options: int | RetryOptionsOrDict | None = None,
+        logging_options: LoggingOptionsOrDict | None = None,
+        hooks: Sequence[SdkHook] | SdkHooksDict | None = None,
         custom_http_client: HttpClient | None = None,
     ) -> None:
-        super().__init__(base_url=base_url, timeout=timeout, retry_options=retry_options)
+        super().__init__(
+            base_url=base_url, timeout=timeout, retry_options=retry_options, logging_options=logging_options
+        )
         self._raw_client = RawClient(
             http_client=custom_http_client if custom_http_client is not None else Httpx2Client(timeout=timeout),
             retry_options=self._retry_options,
+            logging_options=self._logging_options,
+            hooks=hooks if hooks is not None else [],
             global_headers=[
                 param[str]("User-Agent", "FrankfurterApiClient/2.1.1 Python"),
                 param[str]("X-APIMatic-Lang", "Python"),
@@ -100,7 +110,7 @@ class FrankfurterApiClient(BaseFrankfurterApiClient[RawClient]):
             Currency details
 
         Raises:
-            ApiError: No data found ``error`` is ``NotFound1 | RawError``."""
+            ApiError: No data found ``error`` is ``NotFoundModel | RawError``."""
         return unwrap(self.with_raw_response.get_currency(code, request_options=request_options))
 
     def get_providers(self, *, request_options: RequestOptionsOrDict | None = None) -> list[Provider]:
@@ -143,7 +153,8 @@ class FrankfurterApiClient(BaseFrankfurterApiClient[RawClient]):
         Raises:
             ApiError: Invalid request No data found The request deadline expired before the response could be computed.
                 Retry with a narrower request: filter with quotes, aggregate with group, or split the range into shorter
-                requests. ``error`` is ``NotFound1 | UnprocessableEntity1 | ServiceUnavailable1 | RawError``."""
+                requests. ``error`` is ``NotFoundModel | UnprocessableEntityModel | ServiceUnavailableModel |
+                RawError``."""
         return unwrap(
             self.with_raw_response.get_rate(
                 base, quote, date=date, providers=providers, request_options=request_options
@@ -195,7 +206,8 @@ class FrankfurterApiClient(BaseFrankfurterApiClient[RawClient]):
         Raises:
             ApiError: Invalid request No data found The request deadline expired before the response could be computed.
                 Retry with a narrower request: filter with quotes, aggregate with group, or split the range into shorter
-                requests. ``error`` is ``NotFound1 | UnprocessableEntity1 | ServiceUnavailable1 | RawError``."""
+                requests. ``error`` is ``NotFoundModel | UnprocessableEntityModel | ServiceUnavailableModel |
+                RawError``."""
         return unwrap(
             self.with_raw_response.get_rates(
                 date=date,

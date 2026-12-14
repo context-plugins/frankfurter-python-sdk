@@ -5,9 +5,9 @@ from typing_extensions import NotRequired, TypedDict
 from ..core import UNSET, Optional, SdkBaseModel
 
 
-class ServiceUnavailable1(SdkBaseModel):
+class ServiceUnavailableModel(SdkBaseModel):
     message: Optional[str] = UNSET
 
 
-class ServiceUnavailable1Dict(TypedDict):
+class ServiceUnavailableModelDict(TypedDict):
     message: NotRequired[str]

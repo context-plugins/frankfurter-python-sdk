@@ -4,7 +4,7 @@
 
 Accessor: `client` · Source: `frankfurter_api/client.py` · 5 operations
 
-Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omit what its invariants table covers and are otherwise self-contained, so chunk at block level. Signatures are the sync parsed spelling; the async and raw spellings take the same parameters (see sdk-map.md). **Type sources** names the module declaring each type an operation mentions, so resolving a body, return or error payload is a lookup rather than a search; the runtime types `RawError` and `ApiResult` are excluded.
+Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omit what its invariants table covers and are otherwise self-contained, so chunk at block level. Signatures are the sync parsed spelling; the async and raw spellings take the same parameter names, the async ones typing `request_options` as `AsyncRequestOptionsOrDict` (see sdk-map.md). **Type sources** names the module declaring each type an operation mentions, so resolving a body, return or error payload is a lookup rather than a search; the runtime types `RawError` and `ApiResult` are excluded.
 
 ### client.get_currencies
 
@@ -29,13 +29,13 @@ Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omi
 - **Returns (parsed)**: `CurrencyDetail`
 - **Returns (raw)**: `ApiResult[CurrencyDetail, GetCurrencyErrorBody]`
 - **Error**: `GetCurrencyErrorBody` — **Case A (typed)**
-- **Error arms**: `NotFound1` [404] · `RawError` [anything unmapped]
+- **Error arms**: `NotFoundModel` [404] · `RawError` [anything unmapped]
 
 | Type | Source |
 | --- | --- |
 | `CurrencyDetail` | `frankfurter_api/models/currency_detail.py` |
 | `GetCurrencyErrorBody` | `frankfurter_api/errors/get_currency_error.py` |
-| `NotFound1` | `frankfurter_api/models/not_found1.py` |
+| `NotFoundModel` | `frankfurter_api/models/not_found_model.py` |
 
 ### client.get_providers
 
@@ -58,15 +58,15 @@ Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omi
 - **Returns (parsed)**: `Rate`
 - **Returns (raw)**: `ApiResult[Rate, GetRateErrorBody]`
 - **Error**: `GetRateErrorBody` — **Case A (typed)**
-- **Error arms**: `NotFound1` [404] · `UnprocessableEntity1` [422] · `ServiceUnavailable1` [503] · `RawError` [anything unmapped]
+- **Error arms**: `NotFoundModel` [404] · `UnprocessableEntityModel` [422] · `ServiceUnavailableModel` [503] · `RawError` [anything unmapped]
 
 | Type | Source |
 | --- | --- |
 | `Rate` | `frankfurter_api/models/rate.py` |
 | `GetRateErrorBody` | `frankfurter_api/errors/get_rate_error.py` |
-| `NotFound1` | `frankfurter_api/models/not_found1.py` |
-| `UnprocessableEntity1` | `frankfurter_api/models/unprocessable_entity1.py` |
-| `ServiceUnavailable1` | `frankfurter_api/models/service_unavailable1.py` |
+| `NotFoundModel` | `frankfurter_api/models/not_found_model.py` |
+| `UnprocessableEntityModel` | `frankfurter_api/models/unprocessable_entity_model.py` |
+| `ServiceUnavailableModel` | `frankfurter_api/models/service_unavailable_model.py` |
 
 ### client.get_rates
 
@@ -76,7 +76,7 @@ Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omi
 - **Returns (parsed)**: `list[Rate]`
 - **Returns (raw)**: `ApiResult[list[Rate], GetRatesErrorBody]`
 - **Error**: `GetRatesErrorBody` — **Case A (typed)**
-- **Error arms**: `NotFound1` [404] · `UnprocessableEntity1` [422] · `ServiceUnavailable1` [503] · `RawError` [anything unmapped]
+- **Error arms**: `NotFoundModel` [404] · `UnprocessableEntityModel` [422] · `ServiceUnavailableModel` [503] · `RawError` [anything unmapped]
 
 | Type | Source |
 | --- | --- |
@@ -84,7 +84,7 @@ Each `###` block is one operation and assumes `sdk-map.md` is loaded: blocks omi
 | `ExpandOrStr` | `frankfurter_api/models/enums/expand.py` |
 | `Rate` | `frankfurter_api/models/rate.py` |
 | `GetRatesErrorBody` | `frankfurter_api/errors/get_rates_error.py` |
-| `NotFound1` | `frankfurter_api/models/not_found1.py` |
-| `UnprocessableEntity1` | `frankfurter_api/models/unprocessable_entity1.py` |
-| `ServiceUnavailable1` | `frankfurter_api/models/service_unavailable1.py` |
+| `NotFoundModel` | `frankfurter_api/models/not_found_model.py` |
+| `UnprocessableEntityModel` | `frankfurter_api/models/unprocessable_entity_model.py` |
+| `ServiceUnavailableModel` | `frankfurter_api/models/service_unavailable_model.py` |
 
