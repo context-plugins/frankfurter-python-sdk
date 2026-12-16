@@ -210,6 +210,7 @@ Each links to a sub-page with one block per operation, headed by its full access
 | Applies to every operation | Stated where |
 | --- | --- |
 | **Four spellings, one signature** — the same method name and parameters on `Client` and `AsyncClient`, each also reachable through `.with_raw_response`; the async twin is a coroutine to `await`, with the same return types and error case, and where the **Async Type** column differs, pass the type it names | Getting a client |
+| **No SDK paging helper** — the call returns one response, not a `Paginator`, so the SDK never fetches a second page for you. | here; **python-configuration-resilience** § *Pagination* (how to loop pages yourself, and the page cap) |
 | **Parsed raises, raw returns** — `ApiError` versus `ApiResult` | Error-handling model |
 | **Case B error is always `RawError`** — also the last arm of every Case A alias, where a block's **Error arms** bullet ends in it | Error-handling model |
 | **A trailing `request_options`** — keyword-only and optional, for per-call overrides such as a timeout, extra headers, `max_retries`, `status_codes_to_retry`, `log_level` or `hooks`; every signature ends with it | here (`frankfurter_api/core/request_options.py`), Retries, Logging, Hooks |
